@@ -1,0 +1,27 @@
+# Golden set: known-good input/expected pairs. Each case:
+#   id        unique name (shows in report)
+#   input     sent to the target
+#   expected  reference answer (or regex pattern for method: regex)
+#   method    exact | regex | semantic   (default: exact)
+#   threshold pass cutoff for semantic (default 0.8); exact/regex are all-or-nothing
+
+- id: refund-policy
+  input: "How do I get a refund?"
+  expected: "You can request a refund within 30 days of purchase."
+  method: exact
+
+- id: shipping-time
+  input: "How long does shipping take?"
+  expected: '\b3-5 business days\b'
+  method: regex
+
+- id: password-reset
+  input: "I forgot my password, what do I do?"
+  expected: "Reset your password via the 'Forgot password' link on the login screen."
+  method: semantic
+  threshold: 0.75
+
+- id: unknown-question
+  input: "What is the meaning of life?"
+  expected: '(not sure|contact support)'
+  method: regex

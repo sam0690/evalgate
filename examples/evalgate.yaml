@@ -1,0 +1,6 @@
+# Evalgate config. Point `target.url` at your LLM app's HTTP endpoint.
+target:
+  url: http://localhost:8080/chat
+
+suites:
+  golden: examples/golden.yaml

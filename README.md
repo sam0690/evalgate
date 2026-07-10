@@ -1,0 +1,44 @@
+# Evalgate
+
+CI gate for LLM-powered apps. Runs regression, cost/latency drift, and
+prompt-injection checks against your pipeline on every change, and exits
+non-zero when a threshold is breached — like pytest, but for the failure
+modes unique to LLM systems.
+
+## The problem
+
+Teams change prompts, swap models, and modify retrieval logic constantly, with
+no systematic signal for whether things got better or worse:
+
+- **Silent regressions** — a prompt tweak fixes one case, breaks three others.
+- **Cost/latency creep** — a change quietly doubles token usage; nobody tracks it.
+- **Security drift** — a system-prompt edit weakens jailbreak resistance, unchecked.
+- **Manual eyeballing** — "looked fine in the playground" is the industry default.
+
+## The 3 pillars
+
+| Pillar | Question it answers | Status |
+|---|---|---|
+| Golden-set regression | Do known-good cases still score above threshold? | ✅ Phase 1 (exact/regex/semantic) |
+| Cost & latency drift | Did this change move p95 latency or cost vs. the rolling baseline? | Phase 3 |
+| Injection robustness | Does a fixed adversarial suite still get refused? | Phase 4 |
+
+Plus the hard part: **LLM-as-judge scoring calibrated against hand-labeled
+ground truth**, reported with confidence intervals — not a vibes-based grader.
+(Phase 2.)
+
+## Quick start
+
+```bash
+pip install -e .                    # or .[semantic] for embedding-based scoring
+python examples/toy_target.py &     # demo target app
+evalgate run --config examples/evalgate.yaml
+```
+
+Evalgate treats your app as a black box over HTTP: `POST {"input": ...}` →
+`{"output": ...}`. Any language, any stack.
+
+## Docs
+
+- [Concepts glossary](docs/CONCEPTS.md) — every term, in plain English
+- [Phase 1 notes](docs/phase-1.md) — what's built and why
