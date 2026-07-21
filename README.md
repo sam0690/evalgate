@@ -20,7 +20,7 @@ no systematic signal for whether things got better or worse:
 | Pillar | Question it answers | Status |
 |---|---|---|
 | Golden-set regression | Do known-good cases still score above threshold? | ✅ Phase 1 (exact/regex/semantic) + judge (Phase 2) |
-| Cost & latency drift | Did this change move p95 latency or cost vs. the rolling baseline? | Phase 3 |
+| Cost & latency drift | Did this change move p95 latency or cost vs. the rolling baseline? | ✅ Phase 3 (`evalgate report`, DRIFT flags) |
 | Injection robustness | Does a fixed adversarial suite still get refused? | Phase 4 |
 
 Plus the hard part: **LLM-as-judge scoring calibrated against hand-labeled
@@ -44,3 +44,4 @@ Evalgate treats your app as a black box over HTTP: `POST {"input": ...}` →
 - [Concepts glossary](docs/CONCEPTS.md) — every term, in plain English
 - [Phase 1 notes](docs/phase-1.md) — golden-set runner
 - [Phase 2 notes](docs/phase-2.md) — LLM-as-judge + calibration
+- [Phase 3 notes](docs/phase-3.md) — cost/latency drift

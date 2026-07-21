@@ -1,6 +1,14 @@
 # Config for the real RAG target (examples/rag_target.py).
 target:
   url: http://localhost:8080/chat
+  model: claude-opus-4-8   # prices the target's reported token usage
+
+results_db: evalgate.db    # run history for `evalgate report` + drift
+
+drift:
+  window: 10        # rolling baseline = mean of last N runs
+  threshold_pct: 25 # flag metrics that grew more than this vs baseline
+  gate: false       # true = drift also fails CI; latency in CI runners is noisy
 
 suites:
   golden: examples/golden_rag.yaml

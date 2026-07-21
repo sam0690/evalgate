@@ -47,6 +47,34 @@ report = calibrate(
     sample_fn=always_pass)
 assert report["agreement"] == 0.5 and len(report["disagreements"]) == 1
 
+# store units — cost, aggregation, baseline, drift (temp DB)
+import tempfile
+
+from evalgate import store
+
+assert store.cost_usd({"input_tokens": 1000, "output_tokens": 100},
+                      "claude-opus-4-8") == 1000 * 5 / 1e6 + 100 * 25 / 1e6
+assert store.cost_usd(None, "claude-opus-4-8") is None
+assert store.cost_usd({"input_tokens": 1}, "unknown-model") is None
+
+def fake_results(latency, cost=0.01):
+    return [{"id": f"c{i}", "method": "exact", "score": 1.0, "passed": True,
+             "latency_ms": latency, "usage": {"input_tokens": 10, "output_tokens": 5},
+             "cost_usd": cost, "output": "x"} for i in range(4)]
+
+with tempfile.NamedTemporaryFile(suffix=".db") as tmp:
+    conn = store.connect(tmp.name)
+    for _ in range(3):                       # stable history at 100ms
+        store.save_run(conn, fake_results(100))
+    slow_id = store.save_run(conn, fake_results(200))  # regression run
+    base = store.baseline(conn, slow_id, window=10)
+    assert base["runs"] == 3 and abs(base["p95_latency_ms"] - 100) < 1
+    flags = store.detect_drift(store.run_aggregate(conn, slow_id), base, 25)
+    assert any("p95 latency +100%" in f for f in flags), flags
+    assert store.detect_drift(store.run_aggregate(conn, slow_id), None) == []
+    # same run vs its own baseline at higher threshold: no flag
+    assert not store.detect_drift(store.aggregate(fake_results(110)), base, 25)
+
 # end-to-end against the toy target
 server = ThreadingHTTPServer(("localhost", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()

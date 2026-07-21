@@ -19,7 +19,7 @@ TARGET = "http://localhost:8080/chat"
 questions = yaml.safe_load(open(sys.argv[1]))
 examples = []
 for q in questions:
-    output, _ = call_target(TARGET, q["input"])
+    output, _, _ = call_target(TARGET, q["input"])
     examples.append({"id": q["id"], "input": q["input"], "expected": q["expected"],
                      "output": output, "human_label": "", "notes": ""})
 

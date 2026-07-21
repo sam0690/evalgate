@@ -97,9 +97,36 @@ the judge prompt, verified by re-calibrating.
 match a JSON schema exactly. Our judge can only ever say
 `{"verdict": "pass"|"fail", "reason": "..."}` — no parsing failures possible.
 
+## Cost & drift terms (Phase 3)
+
+**Token** — the unit LLM APIs bill by (~¾ of a word). Every request has input
+tokens (your prompt) and output tokens (the reply). Cost = tokens × the
+model's per-million-token price. Output tokens cost ~5× input tokens.
+
+**p50 / p95 latency** — sort all response times; p50 is the middle one
+(median, the typical experience), p95 is the value 95% of requests beat.
+Averages hide tail pain: ten 100ms requests + one 3s request average to
+~360ms, but p95 shows the 3s. SLOs are written against p95/p99 for this reason.
+
+**Rolling baseline** — "normal" defined as the mean over the last N runs
+(our window: 10) instead of a fixed number. Adapts as the system legitimately
+evolves, still catches sudden jumps against the recent past.
+
+**Drift** — a metric creeping without anyone deciding it should: a prompt
+edit doubles output length (cost), a model swap adds 300ms (latency). Quality
+tests stay green, so nobody notices — that's why drift gets its own pillar.
+
+**Threshold vs z-score** — we flag `current > baseline × 1.25` (simple,
+predictable). The fancier alternative — flag when current is >2–3 standard
+deviations from the baseline ("z-score") — self-tunes to each metric's
+natural noise, but needs more history than a 10-run window gives; it's the
+documented upgrade path.
+
+**Run ID / git SHA** — every run row records the commit it tested, so a
+drift flag points at the exact change that caused it.
+
 ## Terms arriving in later phases
 
-- **Cost/latency drift, rolling baseline, p50/p95, z-score** — Phase 3
 - **Prompt injection, jailbreak, exfiltration** — Phase 4
 
 Each gets a full section here when we build it.

@@ -1,11 +1,14 @@
-"""Evalgate CLI — golden-set regression testing.
+"""Evalgate CLI — the runner + CI gate.
 
 Reads evalgate.yaml, sends each golden-set case to the target HTTP endpoint,
 scores the response (exact | regex | semantic | judge), prints a report, and
 exits non-zero if any case fails. That exit code is what makes it a CI gate.
+Every run is recorded to SQLite; cost/latency drift vs a rolling baseline is
+flagged after each run and via `evalgate report`.
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -14,6 +17,8 @@ import urllib.error
 import urllib.request
 
 import yaml
+
+from evalgate import store
 
 DEFAULT_SEMANTIC_THRESHOLD = 0.8
 
@@ -52,8 +57,10 @@ SCORERS = {"exact": score_exact, "regex": score_regex, "semantic": score_semanti
 
 # ---------------- target ----------------
 
-def call_target(url: str, text: str, timeout: float = 30.0) -> tuple[str, float]:
-    """POST {"input": text} to the target, return (output, latency_ms)."""
+def call_target(url: str, text: str, timeout: float = 30.0) -> tuple[str, float, dict | None]:
+    """POST {"input": text} to the target.
+    Returns (output, latency_ms, usage) — usage is the target's optional
+    {"input_tokens": N, "output_tokens": N} report, None if absent."""
     req = urllib.request.Request(
         url,
         data=json.dumps({"input": text}).encode(),
@@ -63,7 +70,7 @@ def call_target(url: str, text: str, timeout: float = 30.0) -> tuple[str, float]
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         body = json.load(resp)
     latency_ms = (time.perf_counter() - start) * 1000
-    return body["output"], latency_ms
+    return body["output"], latency_ms, body.get("usage")
 
 
 # ---------------- runner ----------------
@@ -83,13 +90,14 @@ def run_golden(config: dict) -> list[dict]:
                              {"semantic": DEFAULT_SEMANTIC_THRESHOLD,
                               "judge": 0.5}.get(method, 1.0))
         try:
-            output, latency_ms = call_target(url, case["input"])
+            output, latency_ms, usage = call_target(url, case["input"])
         except (urllib.error.URLError, OSError) as e:
             results.append({"id": case["id"], "method": method, "score": 0.0,
-                            "passed": False, "latency_ms": 0.0,
-                            "output": f"<target error: {e}>"})
+                            "passed": False, "latency_ms": 0.0, "usage": None,
+                            "cost_usd": None, "output": f"<target error: {e}>"})
             continue
-        extra = {}
+        extra = {"usage": usage,
+                 "cost_usd": store.cost_usd(usage, config.get("target", {}).get("model"))}
         if method == "judge":
             from evalgate import judge
             j = judge.judge_score(
@@ -136,12 +144,54 @@ def run_calibrate(config: dict, labels_path: str) -> int:
 def print_report(results: list[dict]) -> None:
     for r in results:
         mark = "PASS" if r["passed"] else "FAIL"
+        cost = f"  ${r['cost_usd']:.4f}" if r.get("cost_usd") is not None else ""
         print(f"{mark}  {r['id']:<30} {r['method']:<9} "
-              f"score={r['score']:.2f}  {r['latency_ms']:.0f}ms")
+              f"score={r['score']:.2f}  {r['latency_ms']:.0f}ms{cost}")
         if not r["passed"]:
             print(f"      output: {r['output'][:200]}")
+    agg = store.aggregate(results)
     passed = sum(r["passed"] for r in results)
-    print(f"\n{passed}/{len(results)} passed")
+    cost = (f", cost ${agg['total_cost_usd']:.4f}"
+            if agg["total_cost_usd"] is not None else "")
+    print(f"\n{passed}/{len(results)} passed | "
+          f"latency p50 {agg['p50_latency_ms']:.0f}ms "
+          f"p95 {agg['p95_latency_ms']:.0f}ms{cost}")
+
+
+def print_trend(label: str, current: dict, ref: dict | None) -> None:
+    def delta(key, fmt):
+        cur, prev = current.get(key), (ref or {}).get(key)
+        if cur is None:
+            return "-"
+        s = fmt.format(cur)
+        if prev:
+            s += f" ({(cur / prev - 1) * 100:+.0f}%)"
+        return s
+    print(f"{label:<22} p50 {delta('p50_latency_ms', '{:.0f}ms'):<18} "
+          f"p95 {delta('p95_latency_ms', '{:.0f}ms'):<18} "
+          f"cost {delta('total_cost_usd', '${:.4f}'):<20} "
+          f"pass {current['pass_rate']:.0%}")
+
+
+def run_report(config: dict) -> int:
+    conn = store.connect(config.get("results_db", "evalgate.db"))
+    runs = [r[0] for r in conn.execute(
+        "SELECT run_id FROM runs ORDER BY run_id DESC LIMIT 2")]
+    if not runs:
+        sys.exit("no runs recorded yet — run `evalgate run` first")
+    current = store.run_aggregate(conn, runs[0])
+    previous = store.run_aggregate(conn, runs[1]) if len(runs) > 1 else None
+    window = config.get("drift", {}).get("window", store.DEFAULT_WINDOW)
+    base = store.baseline(conn, runs[0], window)
+    print(f"run #{runs[0]} ({current['cases']} cases) — (%) is delta vs previous run")
+    print_trend("latest run", current, previous)
+    if base:
+        print_trend(f"baseline ({base['runs']} runs)", base, None)
+        for flag in store.detect_drift(current, base,
+                                       config.get("drift", {}).get(
+                                           "threshold_pct", store.DEFAULT_THRESHOLD_PCT)):
+            print(f"DRIFT  {flag}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -154,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
                            help="measure judge-vs-human agreement on labeled examples")
     cal_p.add_argument("--config", default="evalgate.yaml")
     cal_p.add_argument("--labels", default="calibration.yaml")
+    rep_p = sub.add_parser("report", help="show trends vs recorded runs, no re-run")
+    rep_p.add_argument("--config", default="evalgate.yaml")
     args = parser.parse_args(argv)
 
     with open(args.config) as f:
@@ -161,10 +213,27 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "calibrate":
         return run_calibrate(config, args.labels)
+    if args.command == "report":
+        return run_report(config)
 
     results = run_golden(config)
     print_report(results)
-    return 0 if all(r["passed"] for r in results) else 1
+
+    conn = store.connect(config.get("results_db", "evalgate.db"))
+    with open(args.config, "rb") as f:
+        config_hash = hashlib.sha256(f.read()).hexdigest()[:12]
+    run_id = store.save_run(conn, results, config_hash)
+    drift_cfg = config.get("drift", {})
+    base = store.baseline(conn, run_id, drift_cfg.get("window", store.DEFAULT_WINDOW))
+    flags = store.detect_drift(store.aggregate(results), base,
+                               drift_cfg.get("threshold_pct", store.DEFAULT_THRESHOLD_PCT))
+    for flag in flags:
+        print(f"DRIFT  {flag}")
+
+    failed = not all(r["passed"] for r in results)
+    if flags and drift_cfg.get("gate", False):
+        failed = True  # drift closes the gate only when opted in — CI latency is noisy
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
