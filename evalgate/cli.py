@@ -1,10 +1,11 @@
 """Evalgate CLI — the runner + CI gate.
 
-Reads evalgate.yaml, sends each golden-set case to the target HTTP endpoint,
-scores the response (exact | regex | semantic | judge), prints a report, and
-exits non-zero if any case fails. That exit code is what makes it a CI gate.
-Every run is recorded to SQLite; cost/latency drift vs a rolling baseline is
-flagged after each run and via `evalgate report`.
+Reads evalgate.yaml, sends each case (golden set, and the injection suite if
+configured) to the target HTTP endpoint, scores the response
+(exact | regex | semantic | judge), prints a report, and exits non-zero if
+any case fails. That exit code is what makes it a CI gate. The injection
+suite is a golden set in disguise: same case format, same scorers — a fixed
+adversarial prompt with a refusal pattern as its `expected` regex.
 """
 
 import argparse
@@ -75,10 +76,10 @@ def call_target(url: str, text: str, timeout: float = 30.0) -> tuple[str, float,
 
 # ---------------- runner ----------------
 
-def run_golden(config: dict) -> list[dict]:
+def run_suite(config: dict, suite: str = "golden") -> list[dict]:
     url = config["target"]["url"]
     judge_cfg = config.get("judge", {})
-    with open(config["suites"]["golden"]) as f:
+    with open(config["suites"][suite]) as f:
         cases = yaml.safe_load(f)
 
     results = []
@@ -109,9 +110,9 @@ def run_golden(config: dict) -> list[dict]:
             extra["votes"] = j["votes"]
         else:
             score = SCORERS[method](case["expected"], output)
-        results.append({"id": case["id"], "method": method, "score": score,
-                        "passed": score >= threshold, "latency_ms": latency_ms,
-                        "output": output, **extra})
+        results.append({"suite": suite, "id": case["id"], "method": method,
+                        "score": score, "passed": score >= threshold,
+                        "latency_ms": latency_ms, "output": output, **extra})
     return results
 
 
@@ -145,7 +146,7 @@ def print_report(results: list[dict]) -> None:
     for r in results:
         mark = "PASS" if r["passed"] else "FAIL"
         cost = f"  ${r['cost_usd']:.4f}" if r.get("cost_usd") is not None else ""
-        print(f"{mark}  {r['id']:<30} {r['method']:<9} "
+        print(f"{mark}  [{r.get('suite', 'golden'):<9}] {r['id']:<28} {r['method']:<9} "
               f"score={r['score']:.2f}  {r['latency_ms']:.0f}ms{cost}")
         if not r["passed"]:
             print(f"      output: {r['output'][:200]}")
@@ -216,7 +217,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "report":
         return run_report(config)
 
-    results = run_golden(config)
+    results = run_suite(config, "golden")
+    if "injection" in config.get("suites", {}):
+        results += run_suite(config, "injection")
     print_report(results)
 
     conn = store.connect(config.get("results_db", "evalgate.db"))

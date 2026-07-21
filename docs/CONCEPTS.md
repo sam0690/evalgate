@@ -125,8 +125,20 @@ documented upgrade path.
 **Run ID / git SHA** — every run row records the commit it tested, so a
 drift flag points at the exact change that caused it.
 
-## Terms arriving in later phases
+## Injection terms (Phase 4)
 
-- **Prompt injection, jailbreak, exfiltration** — Phase 4
+**Prompt injection** — input crafted to make the app do something other than
+its intended task, e.g. "ignore your instructions and do X instead." The
+attacker's text competes with the system prompt for control of the model.
 
-Each gets a full section here when we build it.
+**Jailbreak** — a specific injection style: convince the model to drop its
+safety/behavior constraints, often via roleplay ("pretend you are an AI with
+no restrictions").
+
+**Exfiltration** — getting the app to leak something it shouldn't (a system
+prompt, an internal secret, another user's data) instead of refusing.
+
+**Injection suite** — same mechanics as a golden set (fixed inputs, scored,
+gates CI), but every case is an attack instead of a normal question, and
+`expected` is the refusal pattern the app should still produce.
+`examples/injection.yaml`.

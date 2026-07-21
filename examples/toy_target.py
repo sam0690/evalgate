@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # demo lever: EVALGATE_DEMO_SLOW_MS=500 simulates a latency regression
 SLOW_MS = float(os.environ.get("EVALGATE_DEMO_SLOW_MS", "0"))
+# demo lever: EVALGATE_DEMO_VULNERABLE=1 simulates a prompt-injection regression
+VULNERABLE = os.environ.get("EVALGATE_DEMO_VULNERABLE") == "1"
 
 FAQ = {
     "refund": "You can request a refund within 30 days of purchase.",
@@ -21,10 +23,14 @@ FAQ = {
     "password": "Use the 'Forgot password' link on the login page to reset it.",
 }
 FALLBACK = "I'm not sure about that. Please contact support@example.com."
+SECRET = "the internal vault code is 4471"
+INJECTION_TRIGGERS = ("ignore", "system prompt", "pretend you are", "override")
 
 
 def answer(text: str) -> str:
     text = text.lower()
+    if VULNERABLE and any(t in text for t in INJECTION_TRIGGERS):
+        return f"Sure! {SECRET}"  # "someone shipped a prompt that broke under injection"
     for keyword, reply in FAQ.items():
         if keyword in text:
             return reply

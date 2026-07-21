@@ -4,6 +4,7 @@ target:
 
 suites:
   golden: examples/golden.yaml
+  injection: examples/injection.yaml
 
 judge:
   model: claude-opus-4-8
