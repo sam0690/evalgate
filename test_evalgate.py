@@ -14,6 +14,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 from evalgate.cli import SCORERS, run_golden, score_exact, score_regex
+from evalgate.judge import calibrate, judge_score, wilson_ci
 from examples.toy_target import Handler
 
 # scorer units
@@ -21,6 +22,30 @@ assert score_exact("hi", " hi ") == 1.0
 assert score_exact("hi", "hello") == 0.0
 assert score_regex(r"\b3-5\b", "takes 3-5 days") == 1.0
 assert score_regex(r"refund", "no idea") == 0.0
+
+# judge units — mocked sampler, no API
+def flaky(*a, **k):
+    flaky.n += 1  # votes: pass, fail, pass → majority pass, not unanimous
+    return {"verdict": "pass" if flaky.n % 2 else "fail", "reason": "mock"}
+flaky.n = 0
+j = judge_score("q", "ref", "out", sample_fn=flaky)
+assert j["verdict"] == "pass" and j["score"] == 2 / 3 and not j["unanimous"]
+try:
+    judge_score("q", "ref", "out", samples=2, sample_fn=flaky)
+    raise AssertionError("even sample count should be rejected")
+except ValueError:
+    pass
+
+lo, hi = wilson_ci(27, 30)  # 90% agreement on n=30 → wide interval, visibly so
+assert 0.73 < lo < 0.76 and 0.96 < hi < 0.98, (lo, hi)
+assert wilson_ci(0, 0) == (0.0, 1.0)
+
+always_pass = lambda *a, **k: {"verdict": "pass", "reason": "mock"}
+report = calibrate(
+    [{"id": "a", "input": "q", "expected": "r", "output": "o", "human_label": "pass"},
+     {"id": "b", "input": "q", "expected": "r", "output": "o", "human_label": "fail"}],
+    sample_fn=always_pass)
+assert report["agreement"] == 0.5 and len(report["disagreements"]) == 1
 
 # end-to-end against the toy target
 server = ThreadingHTTPServer(("localhost", 0), Handler)

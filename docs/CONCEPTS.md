@@ -48,7 +48,7 @@ Ordered from strictest/cheapest to loosest/most expensive:
    Catches "same meaning, different words" that regex can't. We use
    `sentence-transformers` locally so it costs nothing per call.
 
-4. **LLM-as-judge** *(Phase 2, not built yet)* — ask a strong model (Claude) to
+4. **LLM-as-judge** *(Phase 2)* — ask a strong model (Claude) to
    grade the output against a rubric. Needed when even similarity isn't enough
    (e.g. "is this answer *faithful* to the source document?"). The catch: the
    judge itself can be wrong, which is why Phase 2 is mostly about
@@ -61,9 +61,44 @@ with threshold 0.8 → pass. Choosing thresholds is judgment, not science; too
 strict = noisy failures, too loose = missed regressions. Per-case override
 lives in the golden YAML.
 
+## Judge & calibration terms (Phase 2)
+
+**LLM-as-judge** — using a strong model (Claude) to grade another model's
+output against a rubric. Needed where string/similarity matching can't tell
+"right" from "wrong" (faithfulness, completeness, tone).
+
+**Rubric** — the written grading standard (`docs/rubric.md`). Both the human
+labeler and the judge prompt grade against the *same document*, so
+"agreement" is meaningful. No rubric → two people's vibes → no calibration.
+
+**Majority vote / sampling** — the judge is called N times (odd, default 3)
+per case and the majority verdict wins. One LLM call is an opinion; a vote
+averages out flakiness and gives you a split-vote signal (2-1 = borderline
+case).
+
+**Ground truth / calibration set** — 30–50 real target outputs that a human
+hand-labeled pass/fail per the rubric. This is what the judge is measured
+against.
+
+**Agreement rate** — % of calibration examples where judge verdict == human
+label. The headline number ("judge agrees with humans 90% of the time").
+
+**Confidence interval (Wilson)** — the honest error bars on that number.
+With only 30 examples, "90%" really means "somewhere between ~74% and ~97%".
+Small samples → wide intervals; hiding that is how you lie with statistics.
+Wilson's formula is used because the naive one breaks near 0% and 100%.
+
+**Systematic bias** — when the judge disagrees with humans in a *pattern*
+(e.g. always favors longer answers = verbosity bias, or always trusts
+confident tone). Found by reading the disagreement list, fixed by revising
+the judge prompt, verified by re-calibrating.
+
+**Structured output** — an API feature that forces the model's reply to
+match a JSON schema exactly. Our judge can only ever say
+`{"verdict": "pass"|"fail", "reason": "..."}` — no parsing failures possible.
+
 ## Terms arriving in later phases
 
-- **Judge calibration, agreement rate, confidence interval** — Phase 2
 - **Cost/latency drift, rolling baseline, p50/p95, z-score** — Phase 3
 - **Prompt injection, jailbreak, exfiltration** — Phase 4
 

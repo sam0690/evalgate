@@ -3,7 +3,7 @@ name = "evalgate"
 version = "0.1.0"
 description = "CI gate for LLM apps: golden-set regression, cost/latency drift, injection robustness"
 requires-python = ">=3.10"
-dependencies = ["pyyaml"]
+dependencies = ["pyyaml", "anthropic"]
 
 [project.optional-dependencies]
 semantic = ["sentence-transformers"]

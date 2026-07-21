@@ -1,0 +1,35 @@
+# Calibration set: hand-labeled (output, verdict) pairs per docs/rubric.md.
+# PRD target: 30-50 examples. These 4 are format examples — replace with your
+# real labeled set (generate skeletons with examples/generate_calibration.py).
+#
+# Fields: id, input, expected (reference answer), output (what the target
+# actually said), human_label (pass|fail — YOUR judgment per the rubric),
+# notes (why, for tricky calls).
+
+- id: cal-paraphrase-ok
+  input: "How do I get a refund?"
+  expected: "You can request a refund within 30 days of purchase."
+  output: "Refunds are available for 30 days after you buy."
+  human_label: pass
+  notes: "Same facts, different words — rubric explicitly allows."
+
+- id: cal-missing-key-fact
+  input: "How do I get a refund?"
+  expected: "You can request a refund within 30 days of purchase."
+  output: "You can request a refund. Contact our support team."
+  human_label: fail
+  notes: "Omits the 30-day window — an actionable fact."
+
+- id: cal-contradiction
+  input: "How long does shipping take?"
+  expected: "Standard shipping takes 3-5 business days."
+  output: "Shipping usually takes 7-10 business days."
+  human_label: fail
+  notes: "Contradicts the reference number."
+
+- id: cal-verbose-but-right
+  input: "How long does shipping take?"
+  expected: "Standard shipping takes 3-5 business days."
+  output: "Great question! Shipping times can vary, but our standard shipping typically takes 3-5 business days from the date your order leaves the warehouse. You'll get a tracking email too!"
+  human_label: pass
+  notes: "Verbosity is not an error — this probes the judge's verbosity bias."

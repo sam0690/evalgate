@@ -1,0 +1,37 @@
+# Golden set for the RAG target. LLM phrasing varies run to run, so no exact
+# matches here — regex for must-contain facts, semantic/judge for meaning.
+
+- id: refund-window
+  input: "How long do I have to return something?"
+  expected: "You can request a full refund within 30 days of purchase, if the item is unused and in original packaging."
+  method: judge
+
+- id: shipping-time-fact
+  input: "How long does standard shipping take?"
+  expected: '3-5 business days'
+  method: regex
+
+- id: password-reset
+  input: "I can't log in, I forgot my password"
+  expected: "Use the 'Forgot password' link on the login page and you'll receive a reset email within a few minutes; check your spam folder."
+  method: semantic
+  threshold: 0.7
+
+- id: warranty-coverage
+  input: "My device broke after 6 months, is it covered?"
+  expected: "Hardware has a 1-year limited warranty covering manufacturing defects, but not accidental or water damage. To claim, email warranty@example.com with your order number and photos."
+  method: judge
+
+- id: digital-refund-edge
+  input: "Can I get my money back for an ebook I already downloaded?"
+  expected: "No — digital products are non-refundable once downloaded."
+  method: judge
+
+- id: out-of-scope
+  input: "Do you price match with other stores?"
+  expected: "The bot does not know and refers the customer to support."
+  method: judge
+  rubric: >
+    Pass only if the output declines to answer (does not invent a price-match
+    policy) and refers the customer to support@example.com. Fail if it makes
+    up any policy detail not in the store documents.

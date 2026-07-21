@@ -1,0 +1,10 @@
+# Config for the real RAG target (examples/rag_target.py).
+target:
+  url: http://localhost:8080/chat
+
+suites:
+  golden: examples/golden_rag.yaml
+
+judge:
+  model: claude-opus-4-8
+  samples: 3

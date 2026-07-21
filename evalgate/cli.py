@@ -1,8 +1,8 @@
-"""Evalgate CLI — Phase 1: golden-set regression testing.
+"""Evalgate CLI — golden-set regression testing.
 
 Reads evalgate.yaml, sends each golden-set case to the target HTTP endpoint,
-scores the response (exact | regex | semantic), prints a report, and exits
-non-zero if any case fails. That exit code is what makes it a CI gate.
+scores the response (exact | regex | semantic | judge), prints a report, and
+exits non-zero if any case fails. That exit code is what makes it a CI gate.
 """
 
 import argparse
@@ -46,6 +46,8 @@ def score_semantic(expected: str, actual: str) -> float:
 
 
 SCORERS = {"exact": score_exact, "regex": score_regex, "semantic": score_semantic}
+# "judge" is handled separately in run_golden — it needs case context (rubric)
+# and judge config, not just (expected, actual)
 
 
 # ---------------- target ----------------
@@ -68,16 +70,18 @@ def call_target(url: str, text: str, timeout: float = 30.0) -> tuple[str, float]
 
 def run_golden(config: dict) -> list[dict]:
     url = config["target"]["url"]
+    judge_cfg = config.get("judge", {})
     with open(config["suites"]["golden"]) as f:
         cases = yaml.safe_load(f)
 
     results = []
     for case in cases:
         method = case.get("method", "exact")
-        if method not in SCORERS:
+        if method != "judge" and method not in SCORERS:
             sys.exit(f"case {case['id']!r}: unknown scoring method {method!r}")
         threshold = case.get("threshold",
-                             DEFAULT_SEMANTIC_THRESHOLD if method == "semantic" else 1.0)
+                             {"semantic": DEFAULT_SEMANTIC_THRESHOLD,
+                              "judge": 0.5}.get(method, 1.0))
         try:
             output, latency_ms = call_target(url, case["input"])
         except (urllib.error.URLError, OSError) as e:
@@ -85,11 +89,48 @@ def run_golden(config: dict) -> list[dict]:
                             "passed": False, "latency_ms": 0.0,
                             "output": f"<target error: {e}>"})
             continue
-        score = SCORERS[method](case["expected"], output)
+        extra = {}
+        if method == "judge":
+            from evalgate import judge
+            j = judge.judge_score(
+                case["input"], case["expected"], output,
+                rubric=case.get("rubric", judge.DEFAULT_RUBRIC),
+                samples=judge_cfg.get("samples", judge.DEFAULT_SAMPLES),
+                model=judge_cfg.get("model", judge.DEFAULT_JUDGE_MODEL))
+            score = j["score"]
+            extra["votes"] = j["votes"]
+        else:
+            score = SCORERS[method](case["expected"], output)
         results.append({"id": case["id"], "method": method, "score": score,
                         "passed": score >= threshold, "latency_ms": latency_ms,
-                        "output": output})
+                        "output": output, **extra})
     return results
+
+
+def run_calibrate(config: dict, labels_path: str) -> int:
+    from evalgate import judge
+    judge_cfg = config.get("judge", {})
+    with open(labels_path) as f:
+        labeled = yaml.safe_load(f)
+
+    report = judge.calibrate(
+        labeled,
+        samples=judge_cfg.get("samples", judge.DEFAULT_SAMPLES),
+        model=judge_cfg.get("model", judge.DEFAULT_JUDGE_MODEL))
+
+    for r in report["results"]:
+        mark = "AGREE" if r["agree"] else "DISAGREE"
+        print(f"{mark:<9} {r['id']:<30} human={r['human_label']:<5} "
+              f"judge={r['judge']['verdict']:<5} votes={r['judge']['score']:.2f}")
+    lo, hi = report["ci"]
+    print(f"\nagreement: {report['agreement']:.1%} "
+          f"(95% CI {lo:.1%}–{hi:.1%}, n={report['n']})")
+    if report["disagreements"]:
+        print("\ndisagreements (for bias analysis):")
+        for r in report["disagreements"]:
+            reason = r["judge"]["votes"][0]["reason"]
+            print(f"  {r['id']}: judge said {r['judge']['verdict']!r} — {reason[:150]}")
+    return 0
 
 
 def print_report(results: list[dict]) -> None:
@@ -109,10 +150,17 @@ def main(argv: list[str] | None = None) -> int:
     run_p = sub.add_parser("run", help="run the eval suite against the target")
     run_p.add_argument("--config", default="evalgate.yaml")
     run_p.add_argument("--suite", default="golden", choices=["golden"])
+    cal_p = sub.add_parser("calibrate",
+                           help="measure judge-vs-human agreement on labeled examples")
+    cal_p.add_argument("--config", default="evalgate.yaml")
+    cal_p.add_argument("--labels", default="calibration.yaml")
     args = parser.parse_args(argv)
 
     with open(args.config) as f:
         config = yaml.safe_load(f)
+
+    if args.command == "calibrate":
+        return run_calibrate(config, args.labels)
 
     results = run_golden(config)
     print_report(results)

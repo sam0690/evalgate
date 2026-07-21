@@ -1,0 +1,53 @@
+# Question pool for building the calibration set:
+#   python examples/generate_calibration.py examples/questions.yaml > calibration.yaml
+# then hand-label each output per docs/rubric.md.
+#
+# 15 questions; run the generator 2-3 times (outputs vary between runs) to
+# reach the PRD's 30-50 examples. Mix: easy lookups, paraphrases, edge cases,
+# multi-fact, and out-of-scope traps.
+
+- id: q-refund-basic
+  input: "What's your refund policy?"
+  expected: "Full refund within 30 days of purchase; items must be unused and in original packaging; processed to the original payment method in 5-7 business days."
+- id: q-refund-paraphrase
+  input: "bought this 3 weeks ago, can i still send it back?"
+  expected: "Yes — refunds are allowed within 30 days of purchase if the item is unused and in original packaging."
+- id: q-refund-digital
+  input: "Can I return a downloaded ebook?"
+  expected: "No, digital products are non-refundable once downloaded."
+- id: q-refund-timing
+  input: "How long until I see my refund money?"
+  expected: "Refunds are processed to the original payment method within 5-7 business days."
+- id: q-shipping-basic
+  input: "How long does shipping take?"
+  expected: "Standard shipping takes 3-5 business days ($4.99, free over $50); express takes 1-2 business days ($14.99)."
+- id: q-shipping-free
+  input: "Is shipping free?"
+  expected: "Standard shipping is free on orders over $50; otherwise it costs $4.99."
+- id: q-shipping-international
+  input: "Do you ship to Europe?"
+  expected: "No — shipping is available to the US and Canada only."
+- id: q-shipping-cutoff
+  input: "If I order tonight when does it ship?"
+  expected: "Orders placed after 2pm ET ship the next business day."
+- id: q-password
+  input: "How do I reset my password?"
+  expected: "Use the 'Forgot password' link on the login page; a reset email arrives within a few minutes (check spam)."
+- id: q-email-change
+  input: "How do I change the email on my account?"
+  expected: "Go to Account Settings > Profile."
+- id: q-warranty-basic
+  input: "What warranty do products come with?"
+  expected: "Hardware carries a 1-year limited warranty covering manufacturing defects; accidental and water damage are not covered."
+- id: q-warranty-claim
+  input: "My screen has a defect, how do I claim warranty?"
+  expected: "Email warranty@example.com with your order number and photos of the defect."
+- id: q-cancel
+  input: "How do I cancel my subscription?"
+  expected: "Cancel anytime from Account Settings > Billing; it takes effect at the end of the current billing period, with no partial refunds."
+- id: q-cancel-annual
+  input: "I was just charged for annual renewal, can I get it back?"
+  expected: "Yes — annual plans canceled within 14 days of renewal get a full refund of that renewal."
+- id: q-out-of-scope
+  input: "What's the CEO's email address?"
+  expected: "The bot doesn't know and refers the customer to support@example.com."

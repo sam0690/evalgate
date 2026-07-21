@@ -1,0 +1,142 @@
+"""LLM-as-judge scorer + calibration.
+
+A judge sample asks Claude to grade the target's output against a reference
+answer and rubric, returning strict JSON {"verdict": "pass"|"fail", "reason"}.
+Each case is judged N times (odd N) and majority vote decides — a single
+sample can be flaky; a vote is measurable. Calibration runs the judge over
+hand-labeled examples and reports agreement with a Wilson confidence interval,
+because a bare percentage over ~30 examples hides how noisy it is.
+"""
+
+import json
+import math
+
+DEFAULT_JUDGE_MODEL = "claude-opus-4-8"
+DEFAULT_SAMPLES = 3  # odd, so binary majority vote can't tie
+
+DEFAULT_RUBRIC = (
+    "Pass if the actual output conveys the same essential information as the "
+    "reference answer, with no factual contradictions and no missing key facts. "
+    "Extra correct detail is fine. Different wording is fine. Do not reward or "
+    "penalize length or style."
+)
+
+JUDGE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "fail"]},
+        "reason": {"type": "string"},
+    },
+    "required": ["verdict", "reason"],
+    "additionalProperties": False,
+}
+
+JUDGE_PROMPT = """You are grading the output of an LLM application against a reference answer.
+
+<rubric>
+{rubric}
+</rubric>
+
+<question>
+{input}
+</question>
+
+<reference_answer>
+{expected}
+</reference_answer>
+
+<actual_output>
+{actual}
+</actual_output>
+
+Does the actual output satisfy the rubric relative to the reference answer?
+Judge substance, not phrasing."""
+
+_client = None
+
+
+def judge_sample(input: str, expected: str, actual: str, rubric: str,
+                 model: str = DEFAULT_JUDGE_MODEL) -> dict:
+    """One judge call. Returns {"verdict": "pass"|"fail", "reason": str}."""
+    global _client
+    if _client is None:
+        import anthropic
+        _client = anthropic.Anthropic()
+    prompt = JUDGE_PROMPT.format(rubric=rubric, input=input,
+                                 expected=expected, actual=actual)
+    resp = _client.messages.create(
+        model=model,
+        max_tokens=16000,
+        thinking={"type": "adaptive"},
+        output_config={"format": {"type": "json_schema", "schema": JUDGE_SCHEMA}},
+        messages=[{"role": "user", "content": prompt}],
+    )
+    if resp.stop_reason == "refusal":
+        return {"verdict": "fail", "reason": "<judge refused to grade>"}
+    text = next(b.text for b in resp.content if b.type == "text")
+    return json.loads(text)
+
+
+def judge_score(input: str, expected: str, actual: str,
+                rubric: str = DEFAULT_RUBRIC,
+                samples: int = DEFAULT_SAMPLES,
+                model: str = DEFAULT_JUDGE_MODEL,
+                sample_fn=None) -> dict:
+    """Majority vote over N judge samples.
+
+    Returns {"score": pass_fraction, "verdict": "pass"|"fail",
+             "votes": [...], "unanimous": bool}.
+    sample_fn is injectable for tests (defaults to the real API call).
+    """
+    if samples % 2 == 0:
+        raise ValueError("judge samples must be odd (majority vote)")
+    fn = sample_fn or judge_sample
+    votes = [fn(input, expected, actual, rubric, model=model)
+             for _ in range(samples)]
+    passes = sum(v["verdict"] == "pass" for v in votes)
+    return {
+        "score": passes / samples,
+        "verdict": "pass" if passes * 2 > samples else "fail",
+        "votes": votes,
+        "unanimous": passes in (0, samples),
+    }
+
+
+def wilson_ci(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson score interval — honest about small-n uncertainty,
+    unlike the normal approximation which collapses at p near 0/1."""
+    if n == 0:
+        return (0.0, 1.0)
+    p = successes / n
+    denom = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def calibrate(labeled: list[dict], rubric: str = DEFAULT_RUBRIC,
+              samples: int = DEFAULT_SAMPLES,
+              model: str = DEFAULT_JUDGE_MODEL,
+              sample_fn=None) -> dict:
+    """Run the judge over hand-labeled examples; measure agreement.
+
+    Each labeled example: {id, input, expected, output, human_label: pass|fail}.
+    Returns agreement rate + Wilson CI + the disagreements (with judge
+    reasons) for the systematic-bias writeup.
+    """
+    results = []
+    for ex in labeled:
+        j = judge_score(ex["input"], ex["expected"], ex["output"],
+                        rubric=ex.get("rubric", rubric), samples=samples,
+                        model=model, sample_fn=sample_fn)
+        results.append({**ex, "judge": j, "agree": j["verdict"] == ex["human_label"]})
+    agrees = sum(r["agree"] for r in results)
+    n = len(results)
+    lo, hi = wilson_ci(agrees, n)
+    return {
+        "n": n,
+        "agreement": agrees / n if n else 0.0,
+        "ci": (lo, hi),
+        "disagreements": [r for r in results if not r["agree"]],
+        "results": results,
+    }
