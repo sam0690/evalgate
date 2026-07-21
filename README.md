@@ -1,5 +1,7 @@
 # Evalgate
 
+[![CI](https://github.com/sam0690/evalgate/actions/workflows/ci.yml/badge.svg)](https://github.com/sam0690/evalgate/actions/workflows/ci.yml)
+
 CI gate for LLM-powered apps. Runs regression, cost/latency drift, and
 prompt-injection checks against your pipeline on every change, and exits
 non-zero when a threshold is breached — like pytest, but for the failure
