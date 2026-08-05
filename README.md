@@ -43,7 +43,9 @@ Evalgate treats your app as a black box over HTTP: `POST {"input": ...}` →
 
 ## Docs
 
+- **[Usage guide](docs/USAGE.md) — start here: install to CI gate, step by step**
 - [Concepts glossary](docs/CONCEPTS.md) — every term, in plain English
+- [Relays](docs/relays.md) — pointing the judge at a cheaper API relay
 - [Phase 1 notes](docs/phase-1.md) — golden-set runner
 - [Phase 2 notes](docs/phase-2.md) — LLM-as-judge + calibration
 - [Phase 3 notes](docs/phase-3.md) — cost/latency drift
