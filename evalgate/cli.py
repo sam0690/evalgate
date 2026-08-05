@@ -125,7 +125,8 @@ def run_calibrate(config: dict, labels_path: str) -> int:
     report = judge.calibrate(
         labeled,
         samples=judge_cfg.get("samples", judge.DEFAULT_SAMPLES),
-        model=judge_cfg.get("model", judge.DEFAULT_JUDGE_MODEL))
+        model=judge_cfg.get("model", judge.DEFAULT_JUDGE_MODEL),
+        workers=judge_cfg.get("workers", judge.DEFAULT_WORKERS))
 
     for r in report["results"]:
         mark = "AGREE" if r["agree"] else "DISAGREE"

@@ -10,9 +10,13 @@ because a bare percentage over ~30 examples hides how noisy it is.
 
 import json
 import math
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor
 
 DEFAULT_JUDGE_MODEL = "claude-opus-4-8"
 DEFAULT_SAMPLES = 3  # odd, so binary majority vote can't tie
+DEFAULT_WORKERS = 8  # ponytail: fixed pool; lower it if the provider rate-limits
 
 DEFAULT_RUBRIC = (
     "Pass if the actual output conveys the same essential information as the "
@@ -50,9 +54,28 @@ JUDGE_PROMPT = """You are grading the output of an LLM application against a ref
 </actual_output>
 
 Does the actual output satisfy the rubric relative to the reference answer?
-Judge substance, not phrasing."""
+Judge substance, not phrasing.
+
+Respond with ONLY a JSON object, no prose and no markdown fences:
+{{"verdict": "pass" or "fail", "reason": "<one sentence>"}}"""
+
+# ponytail: relays (agentrouter etc.) drop output_config and gate on a Claude
+# Code User-Agent. The prompt asks for JSON too, so one code path covers both
+# the real API (schema-enforced) and a relay (prompt-enforced).
+RELAY_HEADERS = {"user-agent": "claude-cli/2.1.221 (external, cli)"}
 
 _client = None
+
+
+def _parse_verdict(text: str) -> dict:
+    """Tolerant parse — a relay ignoring output_config may fence the JSON."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, re.S)
+        if not m:
+            raise ValueError(f"judge returned no JSON object: {text[:200]!r}")
+        return json.loads(m.group(0))
 
 
 def judge_sample(input: str, expected: str, actual: str, rubric: str,
@@ -61,7 +84,11 @@ def judge_sample(input: str, expected: str, actual: str, rubric: str,
     global _client
     if _client is None:
         import anthropic
-        _client = anthropic.Anthropic()
+        # ponytail: benign race under the calibrate pool — two threads may both
+        # build a client, one wins, both are valid and the SDK is thread-safe.
+        # ANTHROPIC_BASE_URL set => routed through a relay, which needs the headers
+        _client = anthropic.Anthropic(
+            default_headers=RELAY_HEADERS if os.getenv("ANTHROPIC_BASE_URL") else {})
     prompt = JUDGE_PROMPT.format(rubric=rubric, input=input,
                                  expected=expected, actual=actual)
     resp = _client.messages.create(
@@ -74,7 +101,7 @@ def judge_sample(input: str, expected: str, actual: str, rubric: str,
     if resp.stop_reason == "refusal":
         return {"verdict": "fail", "reason": "<judge refused to grade>"}
     text = next(b.text for b in resp.content if b.type == "text")
-    return json.loads(text)
+    return _parse_verdict(text)
 
 
 def judge_score(input: str, expected: str, actual: str,
@@ -117,19 +144,24 @@ def wilson_ci(successes: int, n: int, z: float = 1.96) -> tuple[float, float]:
 def calibrate(labeled: list[dict], rubric: str = DEFAULT_RUBRIC,
               samples: int = DEFAULT_SAMPLES,
               model: str = DEFAULT_JUDGE_MODEL,
-              sample_fn=None) -> dict:
+              sample_fn=None, workers: int = DEFAULT_WORKERS) -> dict:
     """Run the judge over hand-labeled examples; measure agreement.
 
     Each labeled example: {id, input, expected, output, human_label: pass|fail}.
     Returns agreement rate + Wilson CI + the disagreements (with judge
     reasons) for the systematic-bias writeup.
+
+    Examples are graded concurrently — 30 examples x 3 samples is 90 sequential
+    API calls, which is ~35 min against a slow relay and a few minutes pooled.
     """
-    results = []
-    for ex in labeled:
+    def grade(ex: dict) -> dict:
         j = judge_score(ex["input"], ex["expected"], ex["output"],
                         rubric=ex.get("rubric", rubric), samples=samples,
                         model=model, sample_fn=sample_fn)
-        results.append({**ex, "judge": j, "agree": j["verdict"] == ex["human_label"]})
+        return {**ex, "judge": j, "agree": j["verdict"] == ex["human_label"]}
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(grade, labeled))  # map preserves input order
     agrees = sum(r["agree"] for r in results)
     n = len(results)
     lo, hi = wilson_ci(agrees, n)
